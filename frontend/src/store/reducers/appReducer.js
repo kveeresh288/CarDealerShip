@@ -139,7 +139,7 @@ export const appReducer = createSlice({
       !state.unreadChat
         ? (state.unreadChat = [action.payload])
         : !state.unreadChat.includes(action.payload) &&
-          state.unreadChat.push(action.payload.chat_id);
+          state.unreadChat.push(action.payload);
     },
     receiveMessage: (state, action) => {
       if (state.selectedChat?._id == action.payload.chat_id)
@@ -287,12 +287,12 @@ export const appReducer = createSlice({
         );
 
         if (carIndex != -1) {
-          draftState.allCars[index]?.bargained?.length != 0
-            ? draftState.allCars[index].bargained.push({
+          draftState.allCars[carIndex].bargained?.length
+            ? draftState.allCars[carIndex].bargained.push({
                 id: action.payload.buyer_id,
                 price: action.payload.price.price,
               })
-            : (draftState.allCars[index].bargained = [
+            : (draftState.allCars[carIndex].bargained = [
                 {
                   id: action.payload.buyer_id,
                   price: action.payload.price.price,
@@ -300,7 +300,7 @@ export const appReducer = createSlice({
               ]);
 
           draftState.selectedCar &&
-            (draftState.selectedCar = draftState.allCars[index]);
+            (draftState.selectedCar = draftState.allCars[carIndex]);
         }
       });
     },

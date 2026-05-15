@@ -37,9 +37,8 @@ import WatchList from "./pages/buyer/WatchList";
 import IsAuthenticated from "./middleware/IsAuthenticated";
 import { asyncGetAllCars } from "./store/actions/carActions";
 import MyCars from "./pages/buyer/MyCars";
+import Profile from "./pages/Profile";
 import { useLocation } from "react-router-dom";
-// import CarDetailDealer from "./pages/dealer/CarDetailDealer";
-// import Wishlist from "./pages/Wishlist";
 
 const App = () => {
   const dispatch = useDispatch();
@@ -84,7 +83,6 @@ const App = () => {
       });
     } else {
       disconnect();
-      navigate("/");
     }
   }, [isAuthenticated, user]);
 
@@ -179,7 +177,14 @@ const App = () => {
             }
           />
           <Route path="/car-detail" element={<CarDetail />} />
-          {/* <Route path="/dealer/car-detail" element={<CarDetailDealer />} /> */}
+          <Route
+            path="/profile"
+            element={
+              <IsAuthenticated>
+                <Profile />
+              </IsAuthenticated>
+            }
+          />
           <Route path="*" element={<NotFound />} />
         </Routes>
         <Footer />

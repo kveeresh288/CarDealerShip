@@ -2,12 +2,17 @@ const { catchAsyncErrors } = require("../Middleware/catchAsyncErrors");
 const ErrorHandler = require("../Utils/ErrorHandler");
 const { body, validationResult } = require("express-validator");
 const Dealer = require("../Models/dealerSchema");
+const Car = require("../Models/carSchema");
+const { saveLocalImage, deleteLocalImage } = require("../Utils/fileStorage");
+let imageKit = require("../Utils/imageKit").initImageKit();
 const {
   generateAccessToken,
   generateRefreshToken,
   generateUserTypeToken,
 } = require("../Utils/tokenUtilityFunctions");
 const { removePassword } = require("../Utils/removePassword");
+const { sendOtpEmail, sendWelcomeEmail, sendPasswordChangedEmail } = require("../Utils/emailService");
+const { createOtpSession } = require("./mfaController");
 
 const validateInput = [
   body("email")
@@ -66,6 +71,9 @@ exports.createDealer = [
 
     const userType = generateUserTypeToken("Dealer");
 
+    // Send welcome email (non-blocking)
+    sendWelcomeEmail(newDealer.email, newDealer.user_name, "Dealer").catch(() => {});
+
     return res.status(200).json({
       message: "Dealer created successfully",
       newDealer: dealerWithoutPassword,
@@ -114,19 +122,15 @@ exports.signIn = catchAsyncErrors(async (req, res, next) => {
   if (!dealer.comparePassword(password))
     return next(new ErrorHandler("Incorrect password", 401));
 
-  const accessToken = generateAccessToken(dealer._id);
-  const refreshToken = generateRefreshToken(dealer._id);
-
-  const userType = generateUserTypeToken("Dealer");
-
-  const dealerWithoutPassword = removePassword(dealer.toObject());
+  // MFA: generate OTP and send email
+  const { otp, sessionToken } = await createOtpSession(dealer._id, "Dealer");
+  sendOtpEmail(dealer.email, otp, dealer.user_name).catch(() => {});
 
   return res.status(200).json({
-    message: "Dealer signed-in successfully",
-    dealer: dealerWithoutPassword,
-    accessToken,
-    refreshToken,
-    userType,
+    message: "OTP sent to your email. Please verify to continue.",
+    requiresMfa: true,
+    sessionToken,
+    email: dealer.email,
   });
 });
 
@@ -217,4 +221,74 @@ exports.deleteDealerById = catchAsyncErrors(async (req, res, next) => {
     deletedCars,
     newAccessToken,
   });
+});
+
+// UPDATE OWN PROFILE
+exports.updateProfile = catchAsyncErrors(async (req, res, next) => {
+  const dealer = await Dealer.findById(req.userId);
+  if (!dealer) return next(new ErrorHandler("Dealer not found", 404));
+
+  const { user_name, email, phone, location } = req.body;
+  if (user_name !== undefined) dealer.user_name = user_name;
+  if (email !== undefined) {
+    const exists = await Dealer.findOne({ email, _id: { $ne: req.userId } });
+    if (exists) return next(new ErrorHandler("Email already in use", 400));
+    dealer.email = email;
+  }
+  if (phone !== undefined) dealer.phone = phone;
+  if (location !== undefined) dealer.location = location;
+
+  if (req.files?.avatar) {
+    if (dealer.avatar?.fileId) deleteLocalImage(dealer.avatar.fileId);
+    dealer.avatar = await saveLocalImage(req.files.avatar, "avatar-dealer");
+  }
+
+  await dealer.save();
+  const newAccessToken = req.newAccessToken;
+  delete req.newAccessToken;
+  res.status(200).json({ message: "Profile updated", user: removePassword(dealer.toObject()), newAccessToken });
+});
+
+// CHANGE PASSWORD
+exports.changePassword = catchAsyncErrors(async (req, res, next) => {
+  const { currentPassword, newPassword } = req.body;
+  if (!currentPassword || !newPassword)
+    return next(new ErrorHandler("Both current and new password are required", 400));
+  if (newPassword.length < 6)
+    return next(new ErrorHandler("New password must be at least 6 characters", 400));
+
+  const dealer = await Dealer.findById(req.userId).select("+password");
+  if (!dealer) return next(new ErrorHandler("Dealer not found", 404));
+  if (!dealer.comparePassword(currentPassword))
+    return next(new ErrorHandler("Current password is incorrect", 401));
+
+  dealer.password = newPassword;
+  await dealer.save();
+
+  sendPasswordChangedEmail(dealer.email, dealer.user_name).catch(() => {});
+
+  const newAccessToken = req.newAccessToken;
+  delete req.newAccessToken;
+  res.status(200).json({ message: "Password changed successfully", newAccessToken });
+});
+
+// DELETE OWN ACCOUNT
+exports.deleteAccount = catchAsyncErrors(async (req, res, next) => {
+  const dealer = await Dealer.findById(req.userId);
+  if (!dealer) return next(new ErrorHandler("Dealer not found", 404));
+
+  if (dealer.avatar?.fileId) deleteLocalImage(dealer.avatar.fileId);
+  // Also delete all cars belonging to this dealer
+  const dealerCars = await Car.find({ dealer_id: req.userId });
+  for (const car of dealerCars) {
+    if (car.image) {
+      deleteLocalImage(car.image.main?.fileId);
+      deleteLocalImage(car.image.secondary?.fileId);
+      deleteLocalImage(car.image.tertiary?.fileId);
+    }
+    await Car.findByIdAndDelete(car._id);
+  }
+  await Dealer.findByIdAndDelete(req.userId);
+
+  res.status(200).json({ message: "Account deleted successfully" });
 });
